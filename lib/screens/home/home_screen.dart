@@ -30,7 +30,8 @@ class HomeScreen extends StatefulWidget {
   State<HomeScreen> createState() => _HomeScreenState();
 }
 
-class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
+class _HomeScreenState extends State<HomeScreen>
+    with TickerProviderStateMixin, WidgetsBindingObserver {
   int _currentIndex = 0;
   final SoundService _soundService = SoundService();
   final SupabaseService _supabaseService = SupabaseService();
@@ -54,6 +55,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
 
     // Inicializar sonido y notificaciones
     _soundService.initialize();
@@ -230,7 +232,19 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      // Al volver a la app reintentamos asociar el token: puede haber fallado
+      // al arrancar sin red o haber cambiado mientras estaba en segundo plano.
+      unawaited(
+        PushService().register(userCode: widget.userCode, zone: widget.zone),
+      );
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _incomingSosTimer?.cancel();
     _sosRealtimeService.incomingAlert.removeListener(_onIncomingSosAlert);
     _sosRealtimeService.stop(clearState: true);

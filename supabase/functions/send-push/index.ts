@@ -168,15 +168,21 @@ function buildMessage(token: string, body: Record<string, unknown>) {
         type,
         alertId: String(body.alertId ?? ""),
         userCode: String(body.userCode ?? ""),
+        zone: zone == null ? "" : String(zone),
+        category,
       },
       android: {
-        priority: isSos ? "HIGH" : "NORMAL",
+        // HIGH despierta el teléfono aunque esté en Doze: es una alerta
+        // vecinal y el retraso de varios minutos no es aceptable.
+        priority: "HIGH",
+        ttl: isSos ? "300s" : "900s",
         notification: {
           channel_id: isSos ? SOS_CHANNEL : ALERTS_CHANNEL,
           sound: isSos ? "alarma_recepcion" : "default",
           color: isSos ? "#D32F2F" : "#E65100",
-          default_vibrate_timings: isSos,
+          default_vibrate_timings: true,
           notification_priority: isSos ? "PRIORITY_MAX" : "PRIORITY_HIGH",
+          visibility: "PUBLIC",
         },
       },
     },

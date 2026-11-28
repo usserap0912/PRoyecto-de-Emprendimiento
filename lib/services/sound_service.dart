@@ -3,6 +3,8 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:audioplayers/audioplayers.dart';
+import 'package:safezone/models/sos_session.dart';
+import 'package:safezone/services/sos_alarm_platform.dart';
 
 // ============================================================
 // SOUND SERVICE — Efectos de sonido profesionales
@@ -31,6 +33,8 @@ class SoundService {
   final AudioPlayer _sosReceivedPlayer = AudioPlayer();
   Timer? _alarmVibrationTimer;
   bool _alarmLoopActive = false;
+  bool _nativeAlarmActive = false;
+  bool _sosSessionBound = false;
   bool _isMuted = false;
 
   // WAV sintetizados en memoria
@@ -121,11 +125,20 @@ class SoundService {
   }
 
   /// Inicia la alarma personal en bucle continuo (sin pausas) hasta que se
-  /// detenga. El audio usa el canal de alarmas del dispositivo y vibra el
-  /// celular mientras la alerta permanezca activa, incluso en segundo plano.
+  /// detenga. En Android la reproduce un servicio en primer plano: sigue
+  /// sonando al cambiar de pantalla, salir de la app o apagar la pantalla,
+  /// con el volumen del canal de alarmas al máximo y vibración continua.
   Future<void> startSosActivationAlarm() async {
     if (_alarmLoopActive) return;
     _alarmLoopActive = true;
+
+    // Servicio nativo: mantiene audio y vibración fuera de la app.
+    if (await SosAlarmPlatform.start()) {
+      _nativeAlarmActive = true;
+      return;
+    }
+
+    // Respaldo Dart (web, iOS o si Android rechaza el servicio).
     final started = await _playSosActivationOnce(loop: true);
     if (!started) {
       // Si el audio está bloqueado, la vibración igual mantiene el aviso.
@@ -139,8 +152,29 @@ class SoundService {
   /// Detiene inmediatamente el bucle y la vibración.
   Future<void> stopSosActivationAlarm() async {
     _alarmLoopActive = false;
+    final wasNative = _nativeAlarmActive;
+    _nativeAlarmActive = false;
+    if (wasNative) await SosAlarmPlatform.stop();
     _stopAlarmVibration();
     await _stopSosActivationPlayer();
+  }
+
+  /// Escucha el ciclo del S.O.S. desde cualquier pantalla. Así la alarma no
+  /// depende de que la pestaña S.O.S. siga montada y se detiene al finalizar
+  /// la alerta, aunque el usuario esté en otra sección.
+  void bindToSosSession(ValueListenable<SosSessionState> state) {
+    if (_sosSessionBound) return;
+    _sosSessionBound = true;
+    void syncAlarm() {
+      if (state.value.isActive) {
+        unawaited(startSosActivationAlarm());
+      } else {
+        unawaited(stopSosActivationAlarm());
+      }
+    }
+
+    state.addListener(syncAlarm);
+    syncAlarm();
   }
 
   /// Reproduce una sola vez el aviso que reciben los demás usuarios.
@@ -155,7 +189,7 @@ class SoundService {
         debugPrintStack(stackTrace: stackTrace);
       }
     }
-    _vibrateIncomingAlert();
+    unawaited(_vibrateIncomingAlert());
   }
 
   Future<bool> _playSosActivationOnce({bool loop = false}) async {
@@ -203,10 +237,11 @@ class SoundService {
 
   void _startAlarmVibration() {
     _alarmVibrationTimer?.cancel();
-    _vibrateIncomingAlert();
+    unawaited(_vibrateIncomingAlert());
+    // Respaldo sin pausas largas: repite el pulso fuerte del sistema.
     _alarmVibrationTimer = Timer.periodic(
-      const Duration(milliseconds: 900),
-      (_) => _vibrateIncomingAlert(),
+      const Duration(milliseconds: 250),
+      (_) => unawaited(_vibrateIncomingAlert()),
     );
   }
 
@@ -215,7 +250,9 @@ class SoundService {
     _alarmVibrationTimer = null;
   }
 
-  void _vibrateIncomingAlert() {
+  Future<void> _vibrateIncomingAlert() async {
+    // Android usa vibración continua de amplitud máxima desde el servicio.
+    if (await SosAlarmPlatform.pulseVibration()) return;
     try {
       unawaited(HapticFeedback.vibrate());
     } catch (_) {
@@ -256,6 +293,10 @@ class SoundService {
   @visibleForTesting
   Future<void> dispose() async {
     _stopAlarmVibration();
+    if (_nativeAlarmActive) {
+      _nativeAlarmActive = false;
+      await SosAlarmPlatform.stop();
+    }
     await _sosActivationPlayer.dispose();
     await _sosReceivedPlayer.dispose();
     await _player.dispose();

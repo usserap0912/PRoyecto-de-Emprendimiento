@@ -51,6 +51,8 @@ class _PostCardState extends State<PostCard>
   }
 
   Future<void> _handleReaction(String reactionType) async {
+    // Actualización optimista: el botón ya cambió visualmente en
+    // ReactionButtons y aquí solo confirmamos con el servidor.
     await _reportService.toggleReaction(
       widget.report.id,
       widget.userCode,
@@ -58,6 +60,10 @@ class _PostCardState extends State<PostCard>
     );
     await _loadUserReactions();
     widget.onReactionChanged();
+  }
+
+  bool _hasReaction(String legacy, String emoji) {
+    return _userReactions.contains(legacy) || _userReactions.contains(emoji);
   }
 
   @override
@@ -396,9 +402,9 @@ class _PostCardState extends State<PostCard>
       shieldCount: widget.report.shieldCount,
       alertCount: widget.report.alertCount,
       checkCount: widget.report.checkCount,
-      shieldActive: _userReactions.contains('shield'),
-      alertActive: _userReactions.contains('alert'),
-      checkActive: _userReactions.contains('check'),
+      shieldActive: _hasReaction('shield', '🛡️'),
+      alertActive: _hasReaction('alert', '⚠️'),
+      checkActive: _hasReaction('check', '🙏'),
       onShieldTap: () => _handleReaction('shield'),
       onAlertTap: () => _handleReaction('alert'),
       onCheckTap: () => _handleReaction('check'),

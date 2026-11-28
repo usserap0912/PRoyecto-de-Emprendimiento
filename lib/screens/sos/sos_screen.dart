@@ -74,7 +74,9 @@ class _SosScreenState extends State<SosScreen> with TickerProviderStateMixin {
     _activationTimer?.cancel();
     _positionSubscription?.cancel();
     _sosService.state.removeListener(_onSosStateChanged);
-    unawaited(_soundService.stopSosActivationAlarm());
+    // La alarma NO se detiene al salir de esta pantalla: la controla
+    // SoundService según el estado global del S.O.S. para que siga sonando
+    // mientras el vecino navega o abandona SafeZone.
     _buttonPulseController.dispose();
     _mapPulseController.dispose();
     super.dispose();

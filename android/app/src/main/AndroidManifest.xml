@@ -15,6 +15,10 @@
     <!-- 🔔 NOTIFICACIONES -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.VIBRATE" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
 
     <!-- 💾 ALMACENAMIENTO (subir fotos/videos) -->
     <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
@@ -46,6 +50,14 @@
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
         </activity>
+        <!-- 🔔 ALARMA S.O.S. EN SEGUNDO PLANO
+             Servicio en primer plano que mantiene el audio y la vibración
+             aunque la app quede en segundo plano o se apague la pantalla. -->
+        <service
+            android:name=".SosAlarmService"
+            android:exported="false"
+            android:stopWithTask="false"
+            android:foregroundServiceType="mediaPlayback" />
         <!-- 🔔 FIREBASE CLOUD MESSAGING
              Canal por defecto de los avisos que llegan con la app cerrada.
              El S.O.S. se envía con canal propio (safezone_sos_v2) desde el

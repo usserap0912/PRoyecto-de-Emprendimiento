@@ -45,6 +45,12 @@ class _RiskMapScreenState extends State<RiskMapScreen>
   bool _isTerritoryLoading = true;
   Object? _territoryLoadError;
   bool _isMapReady = false;
+  bool _didFitTerritory = false;
+
+  // Leyenda de categorías: se puede arrastrar y cambiar de tamaño.
+  Offset _legendOffset = const Offset(12, 96);
+  bool _legendExpanded = true;
+  double _legendScale = 1.0;
   // Reportes en tiempo real vía stream de Supabase
   List<Map<String, dynamic>> _reports = [];
   StreamSubscription<List<Map<String, dynamic>>>? _reportsSubscription;
@@ -179,6 +185,10 @@ class _RiskMapScreenState extends State<RiskMapScreen>
   void _fitTerritoryCamera() {
     final bounds = _territoryBounds;
     if (!_isMapReady || bounds == null) return;
+    // El encuadre inicial se aplica una sola vez: si el territorio se recarga
+    // no debe mover la cámara mientras el vecino navega con el dedo.
+    if (_didFitTerritory) return;
+    _didFitTerritory = true;
     _mapController.fitCamera(
       CameraFit.bounds(
         bounds: LatLngBounds.fromPoints([
@@ -589,7 +599,7 @@ class _RiskMapScreenState extends State<RiskMapScreen>
           height: 56,
           alignment: Alignment.topCenter,
           child: GestureDetector(
-            behavior: HitTestBehavior.opaque,
+            behavior: HitTestBehavior.translucent,
             onTap: () => _mostrarBottomSheet(report),
             child: _ReportPinMarker(
               color: color,
@@ -618,7 +628,7 @@ class _RiskMapScreenState extends State<RiskMapScreen>
           width: 84,
           height: 26,
           child: GestureDetector(
-            behavior: HitTestBehavior.opaque,
+            behavior: HitTestBehavior.translucent,
             onTap: () => _mostrarInfoZona(zone),
             child: _ZoneLabelMarker(text: zone.displayLabel, color: color),
           ),
@@ -638,7 +648,7 @@ class _RiskMapScreenState extends State<RiskMapScreen>
           width: 34,
           height: 34,
           child: GestureDetector(
-            behavior: HitTestBehavior.opaque,
+            behavior: HitTestBehavior.translucent,
             onTap: () => _mostrarInfoPoi(poi),
             child: _DotMarker(
               color: _colorForType(type),
@@ -658,7 +668,7 @@ class _RiskMapScreenState extends State<RiskMapScreen>
           width: 44,
           height: 44,
           child: GestureDetector(
-            behavior: HitTestBehavior.opaque,
+            behavior: HitTestBehavior.translucent,
             onTap: () => _showRemoteSosDetails(alert),
             child: _DotMarker(
               color: AppTheme.sosRed,
@@ -681,7 +691,7 @@ class _RiskMapScreenState extends State<RiskMapScreen>
           width: 34,
           height: 34,
           child: GestureDetector(
-            behavior: HitTestBehavior.opaque,
+            behavior: HitTestBehavior.translucent,
             onTap: _mostrarDatosUsuario,
             child: _DotMarker(
               color: sosActive ? AppTheme.sosRed : _userDotColor(),
@@ -716,26 +726,6 @@ class _RiskMapScreenState extends State<RiskMapScreen>
     }
   }
 
-  Color _colorPorAntiguedad(String? createdAtStr) {
-    final createdAt = createdAtStr != null
-        ? DateTime.tryParse(createdAtStr)
-        : null;
-    if (createdAt == null) return Colors.grey;
-
-    final now = DateTime.now();
-    final difference = now.difference(createdAt);
-
-    if (difference.inHours <= 12) {
-      return const Color(0xFFFF0000);
-    }
-    if (difference.inDays >= 2 && difference.inDays <= 6) {
-      return const Color(0xFFFFFF00);
-    }
-    if (difference.inDays >= 7) {
-      return const Color(0xFF0000FF);
-    }
-    return const Color(0xFFFFA500);
-  }
   void _showRemoteSosDetails(SosAlert alert) {
     showModalBottomSheet<void>(
       context: context,
@@ -1964,6 +1954,153 @@ class _RiskMapScreenState extends State<RiskMapScreen>
     );
   }
 
+  // ================================================================
+  // LEYENDA DE CATEGORÍAS (MOVIBLE Y REDIMENSIONABLE)
+  // ================================================================
+
+  int _legendCountFor(String category) {
+    final reports = _reports
+        .where((report) => (report['category'] as String?) == category)
+        .length;
+    if (category == 'sos') {
+      return reports + _sosRealtimeService.activeAlerts.value.length;
+    }
+    return reports;
+  }
+
+  void _moveLegend(Offset delta) {
+    final screen = MediaQuery.sizeOf(context);
+    final cardWidth = (_legendExpanded ? 196.0 : 126.0) * _legendScale;
+    final cardHeight = (_legendExpanded ? 248.0 : 46.0) * _legendScale;
+    setState(() {
+      _legendOffset = Offset(
+        (_legendOffset.dx + delta.dx).clamp(
+          4.0,
+          (screen.width - cardWidth - 4).clamp(4.0, screen.width),
+        ),
+        (_legendOffset.dy + delta.dy).clamp(
+          4.0,
+          (screen.height - cardHeight - 96).clamp(4.0, screen.height),
+        ),
+      );
+    });
+  }
+
+  void _cycleLegendScale() {
+    const scales = <double>[0.85, 1.0, 1.15, 1.3];
+    final index = scales.indexOf(_legendScale);
+    setState(() {
+      _legendScale = scales[(index + 1) % scales.length];
+    });
+  }
+
+  Widget _buildCategoryLegend(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final categories = <({String key, Color color, IconData icon, String label})>[
+      (
+        key: 'robo',
+        color: _colorPorCategoria('robo'),
+        icon: _categoryIconFor('robo'),
+        label: 'Robo',
+      ),
+      (
+        key: 'sos',
+        color: _colorPorCategoria('sos'),
+        icon: _categoryIconFor('sos'),
+        label: 'S.O.S.',
+      ),
+      (
+        key: 'sospechoso',
+        color: _colorPorCategoria('sospechoso'),
+        icon: _categoryIconFor('sospechoso'),
+        label: 'Sospechoso',
+      ),
+      (
+        key: 'extorsion',
+        color: _colorPorCategoria('extorsion'),
+        icon: _categoryIconFor('extorsion'),
+        label: 'Extorsión',
+      ),
+      (
+        key: 'alumbrado',
+        color: _colorPorCategoria('alumbrado'),
+        icon: _categoryIconFor('alumbrado'),
+        label: 'Alumbrado',
+      ),
+      (
+        key: 'otros',
+        color: _colorPorCategoria('otros'),
+        icon: _categoryIconFor('otros'),
+        label: 'Otros',
+      ),
+    ];
+
+    final scale = _legendScale;
+    final titleSize = 11.0 * scale;
+
+    return GestureDetector(
+      onPanUpdate: (details) => _moveLegend(details.delta),
+      child: Card(
+        elevation: 6,
+        color: isDark ? const Color(0xF21E1E1E) : Colors.white.withValues(alpha: 0.96),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Padding(
+          padding: EdgeInsets.all(8 * scale),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    Icons.drag_indicator,
+                    size: 16 * scale,
+                    color: Colors.grey,
+                  ),
+                  SizedBox(width: 4 * scale),
+                  Text(
+                    'Categorías',
+                    style: TextStyle(
+                      fontSize: titleSize,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                  SizedBox(width: 6 * scale),
+                  _LegendIconButton(
+                    icon: _legendExpanded ? Icons.remove : Icons.add,
+                    tooltip: _legendExpanded ? 'Ocultar leyenda' : 'Mostrar leyenda',
+                    scale: scale,
+                    onTap: () => setState(() => _legendExpanded = !_legendExpanded),
+                  ),
+                  _LegendIconButton(
+                    icon: Icons.format_size,
+                    tooltip: 'Cambiar tamaño de la leyenda',
+                    scale: scale,
+                    onTap: _cycleLegendScale,
+                  ),
+                ],
+              ),
+              if (_legendExpanded) ...[
+                SizedBox(height: 4 * scale),
+                for (final category in categories)
+                  _LegendItem(
+                    color: category.color,
+                    icon: category.icon,
+                    label: category.label,
+                    count: _legendCountFor(category.key),
+                    scale: scale,
+                  ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
@@ -2088,7 +2225,14 @@ class _RiskMapScreenState extends State<RiskMapScreen>
                         ? const Color(0xFF1B1B1B)
                         : const Color(0xFFE8E8E8),
                     interactionOptions: const InteractionOptions(
-                      flags: InteractiveFlag.all & ~InteractiveFlag.rotate,
+                      // Sin inercia (fling) ni rotación: el mapa se detiene
+                      // exactamente donde el vecino suelta el dedo.
+                      flags:
+                          InteractiveFlag.drag |
+                          InteractiveFlag.pinchMove |
+                          InteractiveFlag.pinchZoom |
+                          InteractiveFlag.doubleTapZoom |
+                          InteractiveFlag.scrollWheelZoom,
                     ),
                   ),
                   children: [
@@ -2186,109 +2330,19 @@ class _RiskMapScreenState extends State<RiskMapScreen>
                     ),
                   ],
                 ),
-                // === LEYENDA DE CATEGORIAS ===
+                // === LEYENDA DE CATEGORÍAS (SOLO REPORTES, MOVIBLE) ===
+                // Solo categorías para que no se mezcle con colores de
+                // antigüedad. El vecino puede arrastrarla y cambiar su tamaño.
                 Positioned(
-                  left: 12,
-                  bottom: 72,
-                  child: Card(
-                    elevation: 4,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: Padding(
-                      padding: const EdgeInsets.all(10),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          const Text(
-                            'Categorías',
-                            style: TextStyle(
-                              fontSize: 11,
-                              fontWeight: FontWeight.bold,
-                            ),
-                          ),
-                          const SizedBox(height: 4),
-                          _LegendItem(
-                            color: const Color(0xFFFF0000),
-                            label: 'Robo',
-                          ),
-                          _LegendItem(color: AppTheme.sosRed, label: 'S.O.S.'),
-                          _LegendItem(
-                            color: const Color(0xFFFB8C00),
-                            label: 'Sospechoso',
-                          ),
-                          _LegendItem(
-                            color: const Color(0xFF8E24AA),
-                            label: 'Extorsión',
-                          ),
-                          _LegendItem(
-                            color: const Color(0xFFF9A825),
-                            label: 'Alumbrado',
-                          ),
-                          _LegendItem(
-                            color: const Color(0xFF546E7A),
-                            label: 'Otros',
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-
-                // === LEYENDA DE ANTIGÜEDAD ===
-                Positioned(
-                  left: 12,
-                  bottom: 205,
-                  child: Card(
-                    elevation: 4,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: Padding(
-                      padding: const EdgeInsets.all(10),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          const Text(
-                            'Antigüedad',
-                            style: TextStyle(
-                              fontSize: 11,
-                              fontWeight: FontWeight.bold,
-                            ),
-                          ),
-                          const SizedBox(height: 4),
-                          _LegendItem(
-                            color: const Color(0xFFFF0000),
-                            label:
-                                '0-12 h (${_reports.where((r) => _colorPorAntiguedad(r['created_at'] as String?) == const Color(0xFFFF0000)).length})',
-                          ),
-                          _LegendItem(
-                            color: const Color(0xFFFFA500),
-                            label:
-                                '12h-2d (${_reports.where((r) => _colorPorAntiguedad(r['created_at'] as String?) == const Color(0xFFFFA500)).length})',
-                          ),
-                          _LegendItem(
-                            color: const Color(0xFFFFFF00),
-                            label:
-                                '2-6 d (${_reports.where((r) => _colorPorAntiguedad(r['created_at'] as String?) == const Color(0xFFFFFF00)).length})',
-                          ),
-                          _LegendItem(
-                            color: const Color(0xFF0000FF),
-                            label:
-                                '7 d+ (${_reports.where((r) => _colorPorAntiguedad(r['created_at'] as String?) == const Color(0xFF0000FF)).length})',
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
+                  left: _legendOffset.dx,
+                  top: _legendOffset.dy,
+                  child: _buildCategoryLegend(context),
                 ),
 
                 // === BOTON ZONA SEGURA ===
                 Positioned(
                   left: 16,
-                  bottom: 330,
+                  bottom: 72,
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
@@ -2482,7 +2536,23 @@ class _BalloonPinMarker extends StatelessWidget {
             size: const Size(46, 56),
             painter: _BalloonPinPainter(color: color),
           ),
-          Positioned(top: 9, child: Icon(icon, color: iconColor, size: 20)),
+          // Disco interior que separa el icono del color del pin.
+          Positioned(
+            top: 7,
+            child: Container(
+              width: 27,
+              height: 27,
+              decoration: BoxDecoration(
+                color: Colors.white.withValues(alpha: 0.22),
+                shape: BoxShape.circle,
+                border: Border.all(
+                  color: Colors.white.withValues(alpha: 0.45),
+                  width: 1.2,
+                ),
+              ),
+            ),
+          ),
+          Positioned(top: 9, child: Icon(icon, color: iconColor, size: 21)),
         ],
       ),
     );
@@ -2648,8 +2718,36 @@ class _BalloonPinPainter extends CustomPainter {
     canvas.drawShadow(balloon, Colors.black54, 4, true);
     canvas.restore();
 
-    // Relleno con el color de la categoría
-    canvas.drawPath(balloon, Paint()..color = color);
+    // Halo exterior suave del color de la categoría.
+    canvas.drawCircle(
+      headCenter,
+      headRadius + 3,
+      Paint()..color = color.withValues(alpha: 0.22),
+    );
+
+    // Relleno con degradado (más vivo que un color plano).
+    final lighter = Color.lerp(color, Colors.white, 0.38) ?? color;
+    final darker = Color.lerp(color, Colors.black, 0.28) ?? color;
+    canvas.drawPath(
+      balloon,
+      Paint()
+        ..shader = ui.Gradient.linear(
+          Offset(w * 0.18, 0),
+          Offset(w * 0.82, h * 0.9),
+          [lighter, darker],
+          [0.0, 1.0],
+        ),
+    );
+
+    // Brillo superior para dar volumen.
+    canvas.drawOval(
+      Rect.fromCenter(
+        center: Offset(headCenter.dx, headCenter.dy - headRadius * 0.35),
+        width: headRadius * 1.15,
+        height: headRadius * 0.7,
+      ),
+      Paint()..color = Colors.white.withValues(alpha: 0.16),
+    );
 
     // Borde blanco
     canvas.drawPath(
@@ -2671,24 +2769,96 @@ class _BalloonPinPainter extends CustomPainter {
 // ================================================================
 class _LegendItem extends StatelessWidget {
   final Color color;
+  final IconData icon;
   final String label;
-  const _LegendItem({required this.color, required this.label});
+  final int count;
+  final double scale;
+
+  const _LegendItem({
+    required this.color,
+    required this.icon,
+    required this.label,
+    required this.count,
+    required this.scale,
+  });
 
   @override
   Widget build(BuildContext context) {
+    final size = 20.0 * scale;
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 2),
+      padding: EdgeInsets.symmetric(vertical: 2.5 * scale),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
           Container(
-            width: 10,
-            height: 10,
-            decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+            width: size,
+            height: size,
+            decoration: BoxDecoration(
+              color: color.withValues(alpha: 0.16),
+              shape: BoxShape.circle,
+              border: Border.all(color: color, width: 1.4),
+            ),
+            child: Icon(icon, size: size * 0.62, color: color),
           ),
-          const SizedBox(width: 6),
-          Text(label, style: const TextStyle(fontSize: 10)),
+          SizedBox(width: 7 * scale),
+          Text(
+            label,
+            style: TextStyle(
+              fontSize: 10.5 * scale,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          SizedBox(width: 5 * scale),
+          Container(
+            padding: EdgeInsets.symmetric(
+              horizontal: 5 * scale,
+              vertical: 1 * scale,
+            ),
+            decoration: BoxDecoration(
+              color: color.withValues(alpha: 0.12),
+              borderRadius: BorderRadius.circular(7 * scale),
+            ),
+            child: Text(
+              '$count',
+              style: TextStyle(
+                fontSize: 9 * scale,
+                fontWeight: FontWeight.bold,
+                color: color,
+              ),
+            ),
+          ),
         ],
+      ),
+    );
+  }
+}
+
+class _LegendIconButton extends StatelessWidget {
+  final IconData icon;
+  final String tooltip;
+  final double scale;
+  final VoidCallback onTap;
+
+  const _LegendIconButton({
+    required this.icon,
+    required this.tooltip,
+    required this.scale,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final size = 22.0 * scale;
+    return Tooltip(
+      message: tooltip,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(size / 2),
+        child: SizedBox(
+          width: size,
+          height: size,
+          child: Icon(icon, size: size * 0.72, color: Colors.grey),
+        ),
       ),
     );
   }

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart' show WidgetsFlutterBinding;
 import 'package:safezone/services/notification_service.dart';
 import 'package:safezone/services/sos_realtime_service.dart';
 import 'package:safezone/services/sound_service.dart';
@@ -17,6 +18,51 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 // sistema y despierta la app; aquí registramos el teléfono y
 // mostramos el aviso cuando la app está abierta.
 // ============================================================
+
+/// Handler de FCM que corre en un isolate aparte cuando la app está en
+/// segundo plano o cerrada. Debe ser una función top-level y estar anotado
+/// con `@pragma('vm:entry-point')` o Android no lo encontrará.
+@pragma('vm:entry-point')
+Future<void> firebaseMessagingBackgroundHandler(RemoteMessage message) async {
+  if (kIsWeb) return;
+  WidgetsFlutterBinding.ensureInitialized();
+
+  try {
+    if (Firebase.apps.isEmpty) {
+      await Firebase.initializeApp();
+    }
+  } catch (error) {
+    debugPrint('[PUSH][background] Firebase no disponible: $error');
+  }
+
+  // Si el mensaje trae `notification`, Android ya lo mostró con su canal y
+  // sonido. Solo construimos el aviso para mensajes data-only.
+  if (message.notification != null) return;
+
+  final notificationService = NotificationService();
+  await notificationService.initialize(requestPermission: false);
+
+  final type = message.data['type'];
+  final alertId = message.data['alertId'] ?? '';
+  final id = alertId.isNotEmpty
+      ? alertId.hashCode & 0x7fffffff
+      : DateTime.now().millisecondsSinceEpoch % 100000;
+
+  if (type == 'sos') {
+    await notificationService.showSosAlert(
+      userCode: message.data['userCode'] ?? '',
+      areaLabel: message.data['area'],
+    );
+    return;
+  }
+
+  await notificationService.showAlertNotification(
+    id: id,
+    title: '🚨 Nuevo reporte cerca de ti',
+    body: 'Un vecino publicó una alerta. Abre SafeZone para verla.',
+    payload: alertId.isEmpty ? 'report' : 'report_$alertId',
+  );
+}
 
 class PushService {
   static final PushService _instance = PushService._internal();
@@ -40,10 +86,24 @@ class PushService {
 
   bool get isInitialized => _initialized;
 
+  /// Registra el handler que despierta la app para avisos en segundo plano.
+  /// Es seguro llamarlo aunque Firebase no esté configurado.
+  static void registerBackgroundHandler() {
+    if (kIsWeb) return;
+    try {
+      FirebaseMessaging.onBackgroundMessage(firebaseMessagingBackgroundHandler);
+    } catch (error) {
+      debugPrint('[PUSH] no se pudo registrar el handler: $error');
+    }
+  }
+
   /// Arranca Firebase. Nunca lanza: si algo falla la app sigue funcionando
   /// con el realtime de siempre.
   Future<void> initialize() async {
     if (_initialized || kIsWeb) return;
+
+    // El permiso y los canales no deben depender de que Firebase arranque.
+    await NotificationService().initialize();
 
     try {
       if (Firebase.apps.isEmpty) {
@@ -51,9 +111,6 @@ class PushService {
       }
       final messaging = FirebaseMessaging.instance;
       await messaging.requestPermission(alert: true, badge: true, sound: true);
-
-      // Android 13+ ya lo pide NotificationService; iOS lo cubre arriba.
-      await NotificationService().initialize();
 
       // Con la app abierta mostramos nosotros el aviso (evita duplicados
       // del sistema y nos deja sonar la alarma MP3).
@@ -80,9 +137,12 @@ class PushService {
   }
 
   /// Guarda el código de usuario para asociarle el token del teléfono.
+  /// Reintenta la inicialización si el arranque anterior falló (por ejemplo,
+  /// antes de tener red) para que el aviso con la app cerrada no se pierda.
   Future<void> register({required String userCode, required int zone}) async {
     _userCode = userCode;
     _zone = zone;
+    if (!_initialized) await initialize();
     if (!_initialized) return;
     if (_token == null) {
       try {
@@ -169,7 +229,9 @@ class PushService {
     int? zone,
     String? category,
   }) async {
-    if (kIsWeb || !_initialized) return;
+    // El envío lo hace la Edge Function con la cuenta de servicio: no depende
+    // de que Firebase haya arrancado en el teléfono que reporta.
+    if (kIsWeb) return;
     try {
       await Supabase.instance.client.functions
           .invoke(

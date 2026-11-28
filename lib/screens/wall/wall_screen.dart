@@ -308,6 +308,7 @@ class _ReportCardState extends State<_ReportCard> {
   final ReportService _reportService = ReportService();
   StreamSubscription<ReactionSummary>? _reactionSubscription;
   ReactionSummary _reactionSummary = ReactionSummary.empty;
+  bool _reactionPending = false;
   bool get _isSos => widget.report.category == 'sos';
 
   @override
@@ -334,7 +335,11 @@ class _ReportCardState extends State<_ReportCard> {
         )
         .listen(
           (summary) {
-            if (mounted) setState(() => _reactionSummary = summary);
+            // Mientras el servidor confirma el toque, no dejamos que una
+            // instantánea antigua borre la reacción optimista.
+            if (mounted && !_reactionPending) {
+              setState(() => _reactionSummary = summary);
+            }
           },
           onError: (Object error) {
             debugPrint('WallScreen reaction realtime error: $error');
@@ -345,24 +350,45 @@ class _ReportCardState extends State<_ReportCard> {
   Future<void> _handleEmojiReaction(String emoji) async {
     HapticFeedback.lightImpact();
     unawaited(SoundService().play('button_click'));
+
+    // 1) Respuesta inmediata: aunque el tiempo real o la red tarden, el
+    // vecino ve su reacción aplicada al instante.
+    final previous = _reactionSummary;
+    final removing = previous.currentUserEmoji == emoji;
+    _reactionPending = true;
+    setState(() {
+      _reactionSummary = removing
+          ? previous.withoutCurrentUserEmoji()
+          : previous.withCurrentUserEmoji(emoji);
+    });
+
     final result = await _reportService.toggleEmojiReaction(
       widget.report.id,
       widget.userCode,
       emoji,
     );
     if (!mounted) return;
+    _reactionPending = false;
+
     if (!result.isSuccess) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(result.message!)));
+      // 2) Si el servidor rechaza, restauramos el estado anterior y avisamos.
+      setState(() => _reactionSummary = previous);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            result.message ?? 'No pudimos guardar tu reacción. Intenta de nuevo.',
+          ),
+        ),
+      );
       return;
     }
-    // Refleja de inmediato la reacción confirmada; el stream en tiempo real
-    // solo reconcilia los conteos de los demás usuarios.
+
+    // 3) Reconciliamos con la acción real del servidor (por si el toque fue
+    // para quitar cuando la reacción aún no estaba confirmada).
     setState(() {
       _reactionSummary = result.action == ReactionMutationAction.removed
           ? _reactionSummary.withoutCurrentUserEmoji()
-          : _reactionSummary.withCurrentUserEmoji(emoji);
+          : _reactionSummary.withCurrentUserEmoji(result.emoji ?? emoji);
     });
     if (result.action == ReactionMutationAction.set) {
       _showReactionParticles();

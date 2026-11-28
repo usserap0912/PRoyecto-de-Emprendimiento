@@ -25,7 +25,9 @@ class NotificationService {
   bool _initialized = false;
 
   /// Inicializa el plugin de notificaciones.
-  Future<void> initialize() async {
+  /// [requestPermission] debe ser `false` desde el isolate de segundo plano,
+  /// donde el sistema no permite abrir el diálogo de permisos.
+  Future<void> initialize({bool requestPermission = true}) async {
     if (_initialized) return;
     if (kIsWeb) {
       // The app-wide in-app SOS banner is the Web fallback. Do not call a
@@ -86,12 +88,14 @@ class NotificationService {
 
       // Android 13+ exige autorización explícita; sin ella las
       // notificaciones locales nunca se muestran.
-      await androidImplementation?.requestNotificationsPermission();
-      await _plugin
-          .resolvePlatformSpecificImplementation<
-            IOSFlutterLocalNotificationsPlugin
-          >()
-          ?.requestPermissions(alert: true, badge: true, sound: true);
+      if (requestPermission) {
+        await androidImplementation?.requestNotificationsPermission();
+        await _plugin
+            .resolvePlatformSpecificImplementation<
+              IOSFlutterLocalNotificationsPlugin
+            >()
+            ?.requestPermissions(alert: true, badge: true, sound: true);
+      }
 
       _initialized = true;
       debugPrint('NotificationService: Inicializado correctamente');
